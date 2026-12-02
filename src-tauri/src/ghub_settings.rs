@@ -23,6 +23,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::g522_audio::{EqBand, Equalizer};
 use crate::hidpp::{Error, Result};
 use crate::keymap;
 use crate::profiles::{Assignment, DeviceProfile, LightingSettings};
@@ -93,11 +94,37 @@ pub fn parse(doc: &Value) -> ImportReport {
             let (Some(slot), Some(card_id)) = (a.get("slotId").and_then(|v| v.as_str()), a.get("cardId").and_then(|v| v.as_str())) else {
                 continue;
             };
-            let Some((device, rest)) = slot.split_once('_') else { continue };
+            let Some((device, rest)) = slot.strip_prefix("g522_white_")
+                .or_else(|| slot.strip_prefix("g522white_"))
+                .map(|rest| ("g522", rest))
+                .or_else(|| slot.split_once('_')) else { continue };
             let dp = imported.devices.entry(device.to_string()).or_default();
             let card = cards.get(card_id).copied();
 
-            if rest == "mouse_settings" {
+            if device == "g522" {
+                let Some(card) = card else {
+                    imported.skipped.push(format!("{slot}: card missing"));
+                    continue;
+                };
+                if rest == "microphone_settings" || rest == "logivoice_preset" {
+                    if let Err(e) = crate::g522_voice::import_card(&mut dp.g522_voice, rest, card) {
+                        imported.skipped.push(format!("{slot}: {e}"));
+                    }
+                }
+                let (preset, field) = match rest {
+                    "unified_equalizer_preset_0" => (card.get("unifiedEqualizerPreset"), &mut dp.g522_playback_eq),
+                    "logivoice_preset" => (card.pointer("/logivoicePreset/eq"), &mut dp.g522_microphone_eq),
+                    "microphone_settings" => continue,
+                    _ => {
+                        imported.skipped.push(format!("{slot}: headset setting not imported"));
+                        continue;
+                    }
+                };
+                match preset.ok_or_else(|| Error::other("missing EQ preset")).and_then(parse_g522_eq) {
+                    Ok(eq) => *field = Some(eq),
+                    Err(e) => imported.skipped.push(format!("{slot}: {e}")),
+                }
+            } else if rest == "mouse_settings" {
                 if let Some(ms) = card.and_then(|c| c.get("mouseSettings")) {
                     apply_mouse_settings(dp, ms);
                 } else {
@@ -126,6 +153,76 @@ pub fn parse(doc: &Value) -> ImportReport {
         out.push(imported);
     }
     ImportReport { profiles: out }
+}
+
+/// G HUB keeps two representations in one card. Only the active one describes
+/// the sound selected by its user.
+fn parse_g522_eq(preset: &Value) -> Result<Equalizer> {
+    if preset["type"] != "CENTURION_ADVANCED_PARAMETRIC"
+        || preset.get("instance").is_some_and(|v| v.as_u64() != Some(0))
+    {
+        return Err(Error::other("unsupported G522 EQ type or instance"));
+    }
+    let active = match preset.get("activeSettingIndex") {
+        None => 0,
+        Some(index) => index.as_u64().and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| Error::other("invalid EQ setting index"))?,
+    };
+    let setting = &preset["settings"][active];
+    if !matches!(setting["displayType"].as_str(),
+        Some("PARAMETRIC" | "PARAMETRIC_FACTORY" | "GRAPHICAL" | "GRAPHICAL_FACTORY")) {
+        return Err(Error::other("unsupported active EQ curve format"));
+    }
+    let params = setting["parameters"].as_array().ok_or_else(|| Error::other("missing EQ parameters"))?;
+    let mut arrays = HashMap::new();
+    // G HUB's native encoder defaults this field to zero and truncates its
+    // own calculated fractional headroom toward zero when sending the byte.
+    let mut preamp_db = 0;
+    for parameter in params {
+        let kind = parameter["type"].as_str().ok_or_else(|| Error::other("missing EQ parameter type"))?;
+        let values = parameter["data"].as_array().ok_or_else(|| Error::other("missing EQ parameter values"))?;
+        if arrays.insert(kind, values).is_some() {
+            return Err(Error::other(format!("duplicate EQ parameter {kind}")));
+        }
+        match kind {
+            "GAINS" | "FREQUENCIES" | "Q_FACTORS" => {}
+            "PRE_EQ_GAIN" => {
+                let [value] = values.as_slice() else { return Err(Error::Malformed) };
+                preamp_db = value.as_f64().filter(|v| (-128.0..=0.0).contains(v))
+                    .ok_or_else(|| Error::other("invalid EQ preamp attenuation"))? as i8;
+            }
+            "ONBOARD_INDEX" => {
+                if values.len() != 1 || values[0].as_f64() != Some(0.0) {
+                    return Err(Error::other("nonzero EQ onboard index is not supported"));
+                }
+            }
+            _ => return Err(Error::other("unsupported EQ parameter")),
+        }
+    }
+    let band_data = |kind: &str| {
+        arrays.get(kind).filter(|v| v.len() == 10)
+            .ok_or_else(|| Error::other(format!("expected ten EQ {kind} values")))
+    };
+    let frequencies = band_data("FREQUENCIES")?;
+    let gains = band_data("GAINS")?;
+    let qs = band_data("Q_FACTORS")?;
+    let mut bands = Vec::with_capacity(10);
+    for i in 0..10 {
+        let frequency = frequencies[i].as_f64().filter(|n| (20.0..=20_000.0).contains(n) && n.fract() == 0.0)
+            .ok_or_else(|| Error::other("invalid EQ frequency"))?;
+        let gain = gains[i].as_f64().filter(|n| (-6.0..=6.0).contains(n))
+            .ok_or_else(|| Error::other("invalid EQ gain"))? as f32;
+        let q = qs[i].as_f64().filter(|n| (0.0..=7.97).contains(n))
+            .ok_or_else(|| Error::other("invalid EQ Q factor"))? as f32;
+        // Match the native card-to-EQ conversion, including truncation when
+        // a G HUB preset contains a value between hardware steps.
+        let raw_gain = ((gain + 6.0) * 240.0 / 12.0).trunc();
+        bands.push(EqBand { frequency: frequency as u16,
+            gain_db: (raw_gain - 120.0) / 20.0, q: (q * 32.0).trunc() / 32.0 });
+    }
+    let eq = Equalizer { bands: bands.try_into().map_err(|_| Error::Malformed)?, preamp_db: Some(preamp_db) };
+    eq.validate()?;
+    Ok(eq)
 }
 
 /// `g7_m1` → `button-7`, `g7_m1_shifted` → `button-7:gshift`.
@@ -329,6 +426,35 @@ fn key_name(code: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_only_the_active_supported_headset_curve() {
+        let mut preset = serde_json::json!({
+            "type": "CENTURION_ADVANCED_PARAMETRIC", "activeSettingIndex": 1,
+            "settings": [
+                {"displayType": "GRAPHICAL", "parameters": []},
+                {"displayType": "PARAMETRIC", "parameters": [
+                    {"type":"GAINS", "data": vec![0.05; 10]},
+                    {"type":"Q_FACTORS", "data": vec![1.0; 10]},
+                    {"type":"FREQUENCIES", "data": [20, 45, 80, 110, 220, 550, 1200, 3500, 9000, 16000]},
+                    {"type":"PRE_EQ_GAIN", "data": [0]}
+                ]}
+            ]
+        });
+        let eq = parse_g522_eq(&preset).unwrap();
+        assert_eq!(eq.bands[9], EqBand { frequency: 16000, gain_db: 0.05, q: 1.0 });
+        preset["settings"][1]["parameters"][3]["data"][0] = (-2.8).into();
+        preset["settings"][1]["displayType"] = "GRAPHICAL_FACTORY".into();
+        preset["settings"][1]["parameters"][1]["data"][0] = 0.into();
+        let graphic = parse_g522_eq(&preset).unwrap();
+        assert_eq!(graphic.preamp_db, Some(-2));
+        assert_eq!(graphic.bands[0].q, 0.0);
+        preset["activeSettingIndex"] = 0.into();
+        assert!(parse_g522_eq(&preset).is_err());
+        preset["activeSettingIndex"] = 1.into();
+        preset["settings"][1]["parameters"][3]["data"][0] = 2.into();
+        assert!(parse_g522_eq(&preset).is_err());
+    }
 
     #[test]
     fn parses_a_desktop_profile() {

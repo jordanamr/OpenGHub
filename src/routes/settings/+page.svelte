@@ -62,6 +62,7 @@
 
   /** Imports profiles from a G HUB settings.db (LocalAppData\LGHUB). */
   let importingSettings = $state(false);
+  let importSkipped = $state<string[]>([]);
   async function importSettingsDb() {
     let path: string | null = null;
     try {
@@ -74,12 +75,13 @@
     }
     if (!path) return;
     importingSettings = true;
+    importSkipped = [];
     try {
       const r = await api.importGhubSettings(path);
       await configStore.load();
       const skipped = r.skipped.length ? ` ${r.skipped.length} item(s) skipped.` : "";
       ui.toast(`Imported ${r.profiles.length} profile(s) for ${r.devices.length} device(s).${skipped}`, "success", 6000);
-      if (r.skipped.length) console.info("G HUB import skipped:", r.skipped);
+      importSkipped = r.skipped;
     } catch (e) {
       ui.toast(api.errorMessage(e), "error", 8000);
     } finally {
@@ -282,10 +284,16 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"`;
       </button>
     </div>
     <p class="lede small">
-      <code>settings.db</code> lives in <code>%LOCALAPPDATA%\LGHUB</code> on Windows. Its DPI
-      ladder and shift, report rate, per-zone lighting and button assignments are imported for
-      the connected devices; game profiles are bound to the same application ids.
+      <code>settings.db</code> lives in <code>%LOCALAPPDATA%\LGHUB</code> on Windows. Import supported
+      mouse and lighting settings or G522 equalizers, mic gain and Blue VO!CE settings for connected devices.
+      To apply imported headset audio, open the G522’s settings and choose <strong>Copy profile to headset</strong>.
     </p>
+    {#if importSkipped.length}
+      <details>
+        <summary>Skipped settings ({importSkipped.length})</summary>
+        <ul>{#each importSkipped as reason}<li>{reason}</li>{/each}</ul>
+      </details>
+    {/if}
     {#if lastImport}
       <p class="lede small">
         Imported: {lastImport.imported.map((d) => d.displayName).join(", ") || "nothing new"}.

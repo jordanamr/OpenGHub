@@ -750,7 +750,7 @@ pub fn import_program_data(root: &Path) -> Result<ImportReport, Error> {
         .map_err(|e| Error::other(format!("current.json is malformed: {e}")))?;
 
     let build_dir = lghub.join("depots").join(&depository.build_id);
-    let defs = load_device_db(&build_dir.join("core"));
+    let mut defs = load_device_db(&build_dir.join("core"));
     if defs.is_empty() {
         return Err(Error::other(format!(
             "no readable device definitions under {}",
@@ -770,6 +770,15 @@ pub fn import_program_data(root: &Path) -> Result<ImportReport, Error> {
     )
     .map_err(|e| Error::other(format!("could not cache device db: {e}")))?;
 
+    // Some releases place the G522 definition in an encrypted device list.
+    // Its installed artwork depot can still be imported entirely offline.
+    for fallback in builtin_defs() {
+        if depository.depot(&fallback.depot).is_some()
+            && !defs.iter().any(|d| d.model_id == fallback.model_id)
+        {
+            defs.push(fallback);
+        }
+    }
     let thumbs = build_dir.join("core_assets").join("thumbnails");
     let mut imported = Vec::new();
     for def in &defs {
@@ -836,6 +845,16 @@ pub fn builtin_defs() -> Vec<DeviceDef> {
     vec![
         wheel("g923_ps4", "G923 Racing Wheel", "g923_ps4", &[0xc267, 0xc266]),
         wheel("g923_xbox", "G923 Racing Wheel", "g923_xbox", &[0xc26e, 0xc26d]),
+        DeviceDef {
+            model_id: "g522".into(),
+            display_name: "G522 LIGHTSPEED".into(),
+            depot: "ab60b41d-80d9-4a6c-b2be-65436b76070d".into(),
+            slot_prefix: "g522".into(),
+            kind: "headset".into(),
+            product_ids: vec![0x0b18, 0x0b19],
+            thumbnail: String::new(),
+            zone_type_map: Default::default(),
+        },
     ]
 }
 

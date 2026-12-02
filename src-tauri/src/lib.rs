@@ -4,11 +4,15 @@ pub mod animation;
 pub mod apps;
 pub mod artwork;
 pub mod autostart;
+pub mod centurion;
 pub mod commands;
 pub mod community;
 pub mod demo;
 pub mod depot;
 pub mod firmware;
+pub mod g522_audio;
+mod g522_commands;
+pub mod g522_voice;
 pub mod gamemode;
 pub mod games;
 pub mod ghub_settings;
@@ -98,6 +102,15 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            g522_commands::get_g522_eq,
+            g522_commands::set_g522_eq,
+            g522_commands::get_g522_voice,
+            g522_commands::set_g522_voice_switch,
+            g522_commands::set_g522_voice_parameter,
+            g522_commands::set_g522_gain,
+            g522_commands::get_g522_profile,
+            g522_commands::capture_g522_profile,
+            g522_commands::apply_g522_profile,
             commands::frontend_log,
             commands::set_per_key_lighting,
             commands::set_game_mode,
@@ -1178,7 +1191,17 @@ fn spawn_battery_poller(app: tauri::AppHandle) {
             let app_for_poll = app.clone();
             let events = tauri::async_runtime::spawn_blocking(move || {
                 let manager = app_for_poll.state::<DeviceManager>();
-                manager.poll_batteries()
+                let headset_states: Vec<_> = manager.snapshots().into_iter()
+                    .filter(|s| s.protocol_version == "Centurion")
+                    .map(|s| (s.id, s.online))
+                    .collect();
+                let batteries = manager.poll_batteries();
+                for (id, online) in headset_states {
+                    if let Some(snapshot) = manager.snapshot(&id).filter(|s| s.online != online) {
+                        let _ = app_for_poll.emit(commands::EVENT_DEVICE_UPDATED, snapshot);
+                    }
+                }
+                batteries
             })
             .await;
 

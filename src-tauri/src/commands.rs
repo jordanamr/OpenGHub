@@ -230,11 +230,12 @@ pub async fn get_device_features(
     device_id: String,
 ) -> Result<Vec<FeatureInfo>> {
     let raw = manager.enumerate_features(&device_id)?;
+    let centurion = manager.snapshot(&device_id).is_some_and(|s| s.protocol_version == "Centurion");
     Ok(raw
         .into_iter()
         .map(|(id, index, kind)| FeatureInfo {
             id: format!("{id:#06x}"),
-            name: feature_name(id).to_string(),
+            name: if centurion { centurion_feature_name(id) } else { feature_name(id) }.to_owned(),
             index,
             obsolete: kind & 0x80 != 0,
             hidden: kind & 0x40 != 0,
@@ -250,6 +251,29 @@ pub struct FeatureInfo {
     pub index: u8,
     pub obsolete: bool,
     pub hidden: bool,
+}
+
+fn centurion_feature_name(id: u16) -> &'static str {
+    match id {
+        0x0000 => "Root",
+        0x0001 => "Feature Set",
+        0x0004 => "Onboard Profile",
+        0x0100 => "Device Information",
+        0x0104 => "Battery",
+        0x0108 => "Auto Sleep",
+        0x020d => "Playback Equalizer",
+        0x0604 => "Sidetone",
+        0x0611 => "Microphone Gain",
+        0x0900 => "BLUE VO!CE",
+        0x0901 => "Noise Reduction",
+        0x0902 => "Noise Gate",
+        0x0903 => "Compressor",
+        0x0904 => "De-esser",
+        0x0905 => "De-popper",
+        0x0907 => "High-pass Filter",
+        0x0908 => "Microphone Equalizer",
+        _ => "Centurion Feature",
+    }
 }
 
 fn feature_name(id: u16) -> &'static str {
@@ -1108,6 +1132,25 @@ pub async fn import_ghub_settings(
                         }
                         if dp.report_rate_hz.is_some() {
                             entry.report_rate_hz = dp.report_rate_hz;
+                        }
+                        if let Some(eq) = &dp.g522_playback_eq {
+                            entry.g522_playback_eq = Some(eq.clone());
+                        }
+                        if let Some(eq) = &dp.g522_microphone_eq {
+                            entry.g522_microphone_eq = Some(eq.clone());
+                        }
+                        if let Some(voice) = &dp.g522_voice {
+                            let saved = entry.g522_voice.get_or_insert_with(Default::default);
+                            if voice.gain.is_some() {
+                                saved.gain = voice.gain;
+                            }
+                            for (feature, module) in &voice.modules {
+                                let saved_module = saved.modules.entry(*feature).or_default();
+                                if module.enabled.is_some() {
+                                    saved_module.enabled = module.enabled;
+                                }
+                                saved_module.parameters.extend(module.parameters.clone());
+                            }
                         }
                         if !dp.lighting_zones.is_empty() {
                             entry.lighting_zones = dp.lighting_zones.clone();

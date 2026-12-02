@@ -6,6 +6,10 @@
  * `mock.ts` — that keeps the UI workable without hardware or a Rust build.
  */
 import type {
+  EqTarget,
+  HeadsetEqualizer,
+  HeadsetVoice,
+  HeadsetProfile,
   OnboardSlot,
   BatteryEvent,
   Config,
@@ -111,6 +115,22 @@ export const getDeviceState = (deviceId: string) =>
 
 export const getDeviceFeatures = (deviceId: string) =>
   call<FeatureInfo[]>("get_device_features", { deviceId });
+
+export const getHeadsetEq = (deviceId: string, target: EqTarget) =>
+  call<HeadsetEqualizer>("get_g522_eq", { deviceId, target });
+export const setHeadsetEq = (deviceId: string, target: EqTarget, eq: HeadsetEqualizer) =>
+  call<HeadsetEqualizer>("set_g522_eq", { deviceId, target, eq, viewportWidth: window.innerWidth });
+export const getHeadsetVoice = (deviceId: string) => call<HeadsetVoice>("get_g522_voice", { deviceId });
+export const setHeadsetVoiceSwitch = (deviceId: string, feature: number, enabled: boolean) =>
+  call<void>("set_g522_voice_switch", { deviceId, feature, enabled });
+export const setHeadsetVoiceParameter = (deviceId: string, feature: number, parameter: string, value: number) =>
+  call<void>("set_g522_voice_parameter", { deviceId, feature, parameter, value });
+export const setHeadsetGain = (deviceId: string, value: number) => call<void>("set_g522_gain", { deviceId, value });
+export const getHeadsetProfile = (deviceId: string) => call<HeadsetProfile>("get_g522_profile", { deviceId });
+export const captureHeadsetProfile = (deviceId: string, profileId: string) =>
+  call<Config>("capture_g522_profile", { deviceId, profileId });
+export const applyHeadsetProfile = (deviceId: string, profileId: string) =>
+  call<void>("apply_g522_profile", { deviceId, profileId });
 
 export const setDeviceDpi = (deviceId: string, dpi: number) =>
   call<DpiState>("set_device_dpi", { deviceId, dpi });

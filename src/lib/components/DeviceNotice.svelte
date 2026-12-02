@@ -100,8 +100,7 @@ sudo udevadm trigger --action=add --subsystem-match=hidraw`;
     <Icon name="alert" size={16} />
     <div class="body">
       <strong>Devices found, but none answered.</strong>
-      A wireless device may be switched off or asleep — wake it and rescan. Devices that do not
-      speak HID++ 2.0 are not supported.
+      A wireless device may be switched off or asleep. Wake it and rescan.
       <div class="actions"><button onclick={onrescan}>Rescan</button></div>
     </div>
   </div>

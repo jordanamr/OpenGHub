@@ -117,6 +117,12 @@ pub struct DeviceProfile {
     pub shift_stage: Option<usize>,
     #[serde(default)]
     pub report_rate_hz: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g522_playback_eq: Option<crate::g522_audio::Equalizer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g522_microphone_eq: Option<crate::g522_audio::Equalizer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g522_voice: Option<crate::g522_voice::VoicePreset>,
     /// Fallback used for devices with a single zone, and as the seed for new
     /// zones. Kept separate from `lighting_zones` so older configs still load.
     #[serde(default)]
@@ -524,6 +530,9 @@ mod tests {
                 active_stage: 1,
                 shift_stage: Some(0),
                 report_rate_hz: Some(1000),
+                g522_playback_eq: None,
+                g522_microphone_eq: None,
+                g522_voice: None,
                 lighting: Some(LightingSettings::default()),
                 lighting_zones: Default::default(),
                 zone_positions: Default::default(),

@@ -99,7 +99,12 @@ export function zoneGlowsFor(
   });
 }
 
-export type TabId = "sensitivity" | "assignments" | "lighting" | "gamemode" | "wheel" | "pedals" | "settings";
+export function isG522(device: Device): boolean {
+  return device.kind === "headset" && device.protocolVersion === "Centurion" &&
+    device.vendorId === 0x046d && [0x0b18, 0x0b19].includes(device.productId) && !device.demo;
+}
+
+export type TabId = "sensitivity" | "assignments" | "lighting" | "gamemode" | "wheel" | "pedals" | "settings" | "playback" | "microphone";
 
 /**
  * The tabs a device can actually drive, in G HUB's rail order for a mouse:
@@ -107,6 +112,10 @@ export type TabId = "sensitivity" | "assignments" | "lighting" | "gamemode" | "w
  */
 export function tabsFor(device: Device): { id: TabId; label: string; icon: IconName }[] {
   const tabs: { id: TabId; label: string; icon: IconName }[] = [];
+  if (isG522(device)) {
+    tabs.push({ id: "playback", label: "Headphone equalizer", icon: "equalizer" });
+    tabs.push({ id: "microphone", label: "Microphone and Blue VO!CE", icon: "microphone" });
+  }
   if (device.capabilities.wheel) {
     // G HUB's wheel rail: assignments, then the wheel page.
     tabs.push({ id: "assignments", label: "Assignments", icon: "assignments" });

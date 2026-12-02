@@ -43,6 +43,7 @@ Optional, for the LIGHTSYNC software effects: `gstreamer1.0-tools` + `gstreamer1
 
 - **Devices** — every HID++ 2.0 device is discovered automatically, wired, over Bluetooth or behind a LIGHTSPEED / Unifying / Bolt receiver, with its battery, firmware and the exact renders and button/zone geometry G HUB uses (fetched from Logitech's public CDN at runtime, never bundled).
 - **Sensitivity** — DPI stages, default and shift stage, polling rate up to 8 kHz.
+- **G522 LIGHTSPEED audio** — ten-band parametric EQ for headphones and microphone, input gain and the headset’s Blue VO!CE filters. OpenGHub reads the active settings from the headset. You can also copy audio settings between the headset and an OpenGHub profile. [G522 setup and dual-boot verification](docs/g522.md).
 - **Assignments** — drag commands, keys, system actions or macros onto any button, with G-Shift as a second layer and a guard that never leaves you without a primary click. Applied live through the button spy and written to the device's on-board memory so they survive without the app.
 - **Macros** — G HUB's three-step editor, written to on-board memory with a backup first.
 - **LIGHTSYNC** — per-zone fixed / breathing / colour cycle on the device, plus a screen sampler and an audio visualizer streamed from the app.

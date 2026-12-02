@@ -8,6 +8,9 @@
   import Sensitivity from "$lib/views/Sensitivity.svelte";
   import SteeringWheel from "$lib/views/SteeringWheel.svelte";
   import Pedals from "$lib/views/Pedals.svelte";
+  import HeadsetAudio from "$lib/views/HeadsetAudio.svelte";
+  import HeadsetProfile from "$lib/views/HeadsetProfile.svelte";
+  import { isG522 } from "$lib/device-ui";
 
   const device = $derived(deviceStore.get(page.params.id!));
   const tab = $derived(page.params.tab);
@@ -15,7 +18,11 @@
 
 {#if device}
   {#key `${device.id}:${tab}`}
-    {#if tab === "sensitivity"}
+    {#if isG522(device) && (tab === "playback" || tab === "microphone")}
+      <HeadsetAudio {device} target={tab} />
+    {:else if isG522(device)}
+      <HeadsetProfile {device} />
+    {:else if tab === "sensitivity"}
       <Sensitivity {device} />
     {:else if tab === "assignments"}
       <Assignments {device} />

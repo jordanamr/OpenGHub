@@ -227,6 +227,7 @@ pub struct DeviceManager {
 struct Inner {
     api: Option<HidApi>,
     handles: HashMap<String, Handle>,
+    headsets: HashMap<String, crate::centurion::Handle>,
     /// Classic wheels, keyed like `snapshots`.
     wheels: HashMap<String, WheelHandle>,
     /// Software-mode assignment plans per device, plus the `0x8110` feature
@@ -274,6 +275,7 @@ impl DeviceManager {
             inner: Mutex::new(Inner {
                 api,
                 handles: HashMap::new(),
+                headsets: HashMap::new(),
                 wheels: HashMap::new(),
                 plans: HashMap::new(),
                 spy_index: HashMap::new(),
@@ -339,13 +341,22 @@ impl DeviceManager {
         inner.with_handle(id, f)
     }
 
+    pub fn with_g522<T>(&self, id: &str, f: impl FnOnce(&mut crate::centurion::Handle) -> Result<T>) -> Result<T> {
+        let mut inner = self.inner.lock();
+        if inner.demo || !inner.snapshots.get(id).is_some_and(|s| s.online) {
+            return Err(Error::NotConnected);
+        }
+        let handle = inner.headsets.get_mut(id).ok_or(Error::NotConnected)?;
+        f(handle)
+    }
+
     /// Reads battery for every device that reports one. Used by the background poller.
     pub fn poll_batteries(&self) -> Vec<(String, BatteryState)> {
         let mut inner = self.inner.lock();
         let ids: Vec<String> = inner
             .snapshots
             .values()
-            .filter(|s| s.capabilities.battery && s.online)
+            .filter(|s| s.capabilities.battery && (s.online || inner.headsets.contains_key(&s.id)))
             .map(|s| s.id.clone())
             .collect();
 
@@ -357,13 +368,27 @@ impl DeviceManager {
                 }
                 continue;
             }
-            match inner.with_handle(&id, features::read_battery) {
+            let was_offline = inner.snapshots.get(&id).is_some_and(|s| !s.online);
+            let battery = match inner.headsets.get_mut(&id) {
+                Some(headset) if was_offline => headset.identify().and_then(|_| headset.battery()),
+                Some(headset) => headset.battery(),
+                None => inner.with_handle(&id, features::read_battery),
+            };
+            match battery {
                 Ok(state) => {
                     if let Some(snap) = inner.snapshots.get_mut(&id) {
                         snap.battery = Some(state.clone());
+                        snap.online = true;
                         snap.last_error = None;
                     }
                     out.push((id, state));
+                }
+                Err(e) if inner.headsets.contains_key(&id) => {
+                    if let Some(snap) = inner.snapshots.get_mut(&id) {
+                        snap.online = false;
+                        snap.battery = None;
+                        snap.last_error = Some(e.to_string());
+                    }
                 }
                 Err(Error::NotConnected) | Err(Error::Timeout) => {
                     // Wireless devices sleep; not an error worth surfacing.
@@ -536,7 +561,7 @@ impl DeviceManager {
         // table below see the M1 set.
         let m1: Vec<Assignment> = assignments.iter().filter(|a| remap::m_state(&a.control) == 1).cloned().collect();
         let assignments = &m1[..];
-        if inner.demo {
+        if inner.demo || inner.headsets.contains_key(id) {
             return Ok(report);
         }
 
@@ -1289,6 +1314,9 @@ impl DeviceManager {
 
     pub fn enumerate_features(&self, id: &str) -> Result<Vec<(u16, u8, u8)>> {
         let mut inner = self.inner.lock();
+        if let Some(headset) = inner.headsets.get_mut(id) {
+            return headset.enumerate_features();
+        }
         inner.with_handle(id, |h| h.enumerate_features())
     }
 }
@@ -1311,7 +1339,8 @@ impl Inner {
         }
 
         let endpoints = hidpp::enumerate(api);
-        let found_endpoints = !endpoints.is_empty() || !wheel::enumerate(api).is_empty();
+        let headsets = crate::centurion::enumerate(api);
+        let found_endpoints = !endpoints.is_empty() || !headsets.is_empty() || !wheel::enumerate(api).is_empty();
         // Names of devices we could see but not open, so the UI can name them.
         let mut unopenable: Vec<String> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
@@ -1395,6 +1424,40 @@ impl Inner {
             }
         }
 
+        // The receiver can be present even when its headset is asleep. Only
+        // a response from the bridged headset marks the card online.
+        for address in headsets {
+            let id = address.id();
+            let name = registry::name_for(address.product_id).unwrap_or("G522 LIGHTSPEED");
+            let mut handle = match crate::centurion::Handle::open(api, &address) {
+                Ok(handle) => handle,
+                Err(err) => {
+                    log::debug!("cannot open {name}: {err}");
+                    unopenable.push(name.to_owned());
+                    continue;
+                }
+            };
+            let mut snapshot = DeviceSnapshot::placeholder(&address, name.to_owned(), DeviceKind::Headset);
+            snapshot.connection = if address.product_id == crate::centurion::G522_WIRED {
+                Connection::Wired
+            } else {
+                Connection::Wireless
+            };
+            snapshot.protocol_version = "Centurion".to_owned();
+            snapshot.model_ids = vec![address.product_id];
+            snapshot.capabilities.battery = true;
+            match handle.identify() {
+                Ok(()) => {
+                    snapshot.online = true;
+                    snapshot.battery = handle.battery().ok();
+                }
+                Err(e) => snapshot.last_error = Some(e.to_string()),
+            }
+            self.headsets.insert(id.clone(), handle);
+            self.snapshots.insert(id.clone(), snapshot);
+            seen.push(id);
+        }
+
         // Classic wheels: no HID++, no ping — open the joystick interface.
         for endpoint in wheel::enumerate(api) {
             let id = format!("046d:{:04x}:wheel", endpoint.model.product_id);
@@ -1428,6 +1491,7 @@ impl Inner {
 
         // Drop anything that disappeared, preserving the order of what remains.
         self.handles.retain(|id, _| seen.contains(id));
+        self.headsets.retain(|id, _| seen.contains(id));
         self.wheels.retain(|id, _| seen.contains(id));
         self.plans.retain(|id, _| seen.contains(id));
         self.spy_index.retain(|id, _| seen.contains(id));
@@ -1461,6 +1525,22 @@ impl Inner {
             return self.snapshots.get(id).cloned().ok_or(Error::NotConnected);
         }
         let mut snapshot = self.snapshots.get(id).cloned().ok_or(Error::NotConnected)?;
+        if let Some(headset) = self.headsets.get_mut(id) {
+            match headset.identify().and_then(|_| headset.battery()) {
+                Ok(battery) => {
+                    snapshot.battery = Some(battery);
+                    snapshot.online = true;
+                    snapshot.last_error = None;
+                }
+                Err(e) => {
+                    snapshot.battery = None;
+                    snapshot.online = false;
+                    snapshot.last_error = Some(e.to_string());
+                }
+            }
+            self.snapshots.insert(id.to_owned(), snapshot.clone());
+            return Ok(snapshot);
+        }
         let handle = self.handles.get_mut(id).ok_or(Error::NotConnected)?;
         read_dynamic_state(handle, &mut snapshot);
         self.snapshots.insert(id.to_string(), snapshot.clone());
@@ -1468,6 +1548,9 @@ impl Inner {
     }
 
     fn with_handle<T>(&mut self, id: &str, f: impl FnOnce(&mut Handle) -> Result<T>) -> Result<T> {
+        if self.headsets.contains_key(id) {
+            return Err(Error::other("This control requires a HID++ device"));
+        }
         let result = match self.handles.get_mut(id) {
             Some(handle) => f(handle),
             None => Err(Error::NotConnected),

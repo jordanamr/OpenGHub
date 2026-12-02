@@ -268,6 +268,12 @@ export interface MacroDef {
 }
 
 export interface DeviceProfile {
+  g522PlaybackEq?: HeadsetEqualizer | null;
+  g522MicrophoneEq?: HeadsetEqualizer | null;
+  g522Voice?: {
+    gain: number | null;
+    modules: Record<string, { enabled: boolean | null; parameters: Record<string, number> }>;
+  } | null;
   dpiStages: number[];
   activeStage: number;
   /** Stage a DPI-shift button jumps to while held; null when none is marked. */
@@ -293,6 +299,29 @@ export interface DeviceProfile {
   animation?: Animation | null;
   /** Command lighting colours by group; "" = no colour. */
   commandColors?: Record<string, string>;
+}
+
+export type EqTarget = "playback" | "microphone";
+export interface HeadsetEqualizer {
+  preamp_db?: number | null;
+  bands: { frequency: number; gain_db: number; q: number }[];
+}
+export interface VoiceParameter {
+  key: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+}
+export interface HeadsetVoice {
+  gain: VoiceParameter;
+  modules: { feature: number; name: string; enabled: boolean; parameters: VoiceParameter[] }[];
+}
+export interface HeadsetProfile {
+  name: string;
+  index: number;
+  count: number;
+  checksum: number;
 }
 
 /** An entry from Logitech's public application database. */

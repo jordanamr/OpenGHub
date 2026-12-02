@@ -131,6 +131,8 @@ pub static KNOWN_DEVICES: &[KnownDevice] = &[
     dev(0x0ab5, "G733 LIGHTSPEED", DeviceKind::Headset),
     dev(0x0afe, "PRO X 2 LIGHTSPEED", DeviceKind::Headset),
     dev(0x0b02, "A50 X", DeviceKind::Headset),
+    dev(0x0b18, "G522 LIGHTSPEED", DeviceKind::Headset),
+    dev(0x0b19, "G522 LIGHTSPEED", DeviceKind::Headset),
 
     // ---- Streaming gear --------------------------------------------------
     dev(0x0990, "YETI GX", DeviceKind::Microphone),
